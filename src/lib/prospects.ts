@@ -138,7 +138,7 @@ Want them? Just reply "yes".
 ${SIGNATURE}`,
     `${hi}
 
-Following up on my note from last week. I'm still looking for one pest control company for ${where} to take restaurant quote requests. The first 2 are free.
+Following up on my note from a few days ago. I'm still looking for one pest control company for ${where} to take restaurant quote requests. The first 2 are free.
 
 Want them? A one-word reply is enough.
 
