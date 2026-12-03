@@ -2,18 +2,23 @@ import { z } from "zod";
 import { adminRequest, notFound } from "@/lib/adminAuth";
 import { snapshot } from "@/lib/agents";
 import { PartnerInput, savePartner } from "@/lib/partners";
+import { deliveryEvent } from "@/lib/email";
 import { importProspects, listProspects, setProspectStatus, suppress } from "@/lib/prospects";
 
 // Control panel for the agents (used by the scheduled inbox and prospector agents and by admins).
-//   GET                                   status snapshot (+ ?prospects=1 for the full prospect list)
+//   GET                                   status snapshot (+ ?prospects=1 for the full prospect list, ?delivery=1 for each last email's delivery status)
 //   POST {action:"import", rows:[…]}      add pest companies to the outreach queue
 //   POST {action:"status", email, status, note?}   e.g. mark a prospect "replied" so the sequence stops
 //   POST {action:"suppress", entries:[…]} never email these addresses or @domains
 //   POST {action:"partner", partner:{…}}  add or update a partner
 export async function GET(req: Request) {
   if (!(await adminRequest(req))) return notFound();
-  const full = new URL(req.url).searchParams.get("prospects") === "1";
-  return Response.json({ ...(await snapshot()), ...(full ? { prospectList: await listProspects() } : {}) });
+  const params = new URL(req.url).searchParams;
+  const list = params.get("prospects") === "1" || params.get("delivery") === "1" ? await listProspects() : null;
+  const delivery = params.get("delivery") === "1" && list
+    ? await Promise.all(list.filter((p) => p.sent.at(-1)?.id).map(async (p) => ({ email: p.email, step: p.sent.at(-1)!.step + 1, event: await deliveryEvent(p.sent.at(-1)!.id!) ?? "unknown" })))
+    : undefined;
+  return Response.json({ ...(await snapshot()), ...(params.get("prospects") === "1" ? { prospectList: list } : {}), ...(delivery ? { delivery } : {}) });
 }
 
 const Body = z.discriminatedUnion("action", [
