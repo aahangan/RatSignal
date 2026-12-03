@@ -66,8 +66,14 @@ export type Quote = Omit<QuoteInputT, "consent" | "website"> & {
   id: string;
   camis?: string;
   createdAt: number;
-  status: "new" | "sent" | "closed";
+  /** new → sent (to a partner) | held (partner must pay first) | unrouted (no partner covers it) → closed */
+  status: "new" | "sent" | "held" | "unrouted" | "closed";
   partner?: string;
+  boro?: string;
+  billing?: "free" | "credit";
+  routedAt?: number;
+  callSid?: string;
+  connectedTo?: string;
 };
 
 export async function saveQuote(input: QuoteInputT): Promise<Quote> {
@@ -79,6 +85,9 @@ export async function saveQuote(input: QuoteInputT): Promise<Quote> {
   await db.set("quotes", [quote.id, ...ids].slice(0, 1000));
   return quote;
 }
+
+export const getQuote = (id: string) => db.get<Quote>(`quote:${id}`);
+export const updateQuote = (q: Quote) => db.set(`quote:${q.id}`, q);
 
 export async function listQuotes(limit = 50): Promise<Quote[]> {
   const ids = ((await db.get<string[]>("quotes")) ?? []).slice(0, limit);

@@ -1,0 +1,32 @@
+name: Agents
+
+# Weekday mornings: the postcard agent mails newly cited restaurants and the outreach agent emails
+# pest control companies. The app emails the admins a report of what happened and what's stuck.
+on:
+  schedule:
+    - cron: "30 14 * * 1-5" # 9:30am New York in winter, 10:30am in summer
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Report only: mail and send nothing"
+        type: boolean
+        default: true
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Run agents
+        env:
+          RATSIGNAL_URL: https://getratsignal.com
+          RATSIGNAL_ADMIN_SECRET: ${{ secrets.RATSIGNAL_ADMIN_SECRET }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
+        run: |
+          secret="$(printf '%s' "$RATSIGNAL_ADMIN_SECRET" | tr -d '[:space:]')"
+          if [ -z "$secret" ]; then echo "::error::RATSIGNAL_ADMIN_SECRET is not set"; exit 1; fi
+          code=$(curl -sS -o out.json -w '%{http_code}' -X POST -H "Authorization: Bearer $secret" \
+            "$RATSIGNAL_URL/api/agents/run?dryRun=$DRY_RUN" --max-time 290)
+          jq -r '.subject // .' out.json
+          jq '{postcards: (.postcards | if . then {mode, mailed: (.mailed|length), picked: (.picked|length), errors, note, error} else null end), outreach: (.outreach | if . then {sent: (.sent|length), bounced, errors, note, error} else null end), blockers: .status.blockers}' out.json || cat out.json
+          if [ "$code" != "200" ]; then echo "::error::Agents run failed with HTTP $code"; exit 1; fi

@@ -66,7 +66,10 @@ export function QuoteForm({ code, restaurant, address, pests: initialPests }: { 
       <input className="hidden" tabIndex={-1} autoComplete="off" value={form.website} onChange={set("website")} aria-hidden="true" />
       <label className="flex items-start gap-2 text-sm text-muted">
         <input type="checkbox" className="mt-1" checked={consent} onChange={(e) => setConsent(e.target.checked)} required />
-        <span>OK to share these details with one licensed NYC pest control company, who will contact me about a free quote.</span>
+        <span>
+          OK to share these details with one licensed NYC pest control company, who will contact me about a free quote. RatSignal may also
+          call me at this number about this request, including with an automated assistant.
+        </span>
       </label>
       <button disabled={state === "sending"} className="btn btn-signal w-full py-3">{state === "sending" ? "Sending…" : "Get my free quote"}</button>
       {error && <p className="text-center text-sm text-signal">{error}</p>}

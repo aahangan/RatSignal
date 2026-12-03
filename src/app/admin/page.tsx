@@ -8,6 +8,7 @@ import { CITIES } from "@/lib/cities";
 import { db } from "@/lib/db";
 import { forecastMeta, forecastRuns } from "@/lib/risk";
 import { listQuotes } from "@/lib/quotes";
+import { snapshot } from "@/lib/agents";
 import { formatPhone } from "@/lib/cities";
 import { getVertical } from "@/verticals";
 
@@ -21,7 +22,7 @@ export default async function Admin() {
   const accounts = (await listAccounts()).sort((a, b) => b.createdAt - a.createdAt);
   const runDates = ((await db.get<string[]>("runs")) ?? []).slice(0, 10);
   const runs = (await db.mget<RunReport>(runDates.map((d) => `run:${d}`))).filter((r): r is RunReport => !!r);
-  const [risk, riskRuns, quotes] = await Promise.all([forecastMeta(), forecastRuns(), listQuotes(25)]);
+  const [risk, riskRuns, quotes, agents] = await Promise.all([forecastMeta(), forecastRuns(), listQuotes(25), snapshot()]);
   const evaluated = riskRuns.filter((r) => r.evaluation).slice(0, 10);
   const pct = (x?: number) => (x === undefined ? "–" : `${(x * 100).toFixed(1)}%`);
 
@@ -61,12 +62,28 @@ export default async function Admin() {
         </section>
       </div>
       <section className="mt-6 rounded-2xl border border-line bg-card p-6">
+        <h2 className="mb-1 font-semibold">Agents</h2>
+        <p className="mb-4 text-sm text-muted">Postcards to newly cited restaurants, outreach to pest companies, and delivery of requests to partners. A report is emailed after each weekday run.</p>
+        {agents.blockers.length > 0 && (
+          <ul className="mb-4 list-disc space-y-1 pl-5 text-sm">{agents.blockers.map((b) => <li key={b} className="text-signal">{b}</li>)}</ul>
+        )}
+        <div className="grid gap-3 text-sm sm:grid-cols-3">
+          <div className="rounded-xl border border-line p-3"><div className="text-xs text-muted uppercase">Postcards ({agents.postcards.mode})</div><div className="text-2xl font-bold">{agents.postcards.total}</div><div className="text-xs text-muted">{agents.postcards.last7} this week · ${agents.postcards.spend}</div></div>
+          <div className="rounded-xl border border-line p-3"><div className="text-xs text-muted uppercase">Quote requests</div><div className="text-2xl font-bold">{agents.quotes.total}</div><div className="text-xs text-muted">{agents.quotes.last7} this week</div></div>
+          <div className="rounded-xl border border-line p-3"><div className="text-xs text-muted uppercase">Outreach queue</div><div className="text-2xl font-bold">{agents.prospects.total}</div><div className="text-xs text-muted">{Object.entries(agents.prospects).filter(([k]) => k !== "total").map(([k, v]) => `${k} ${v}`).join(" · ") || "empty"}</div></div>
+        </div>
+        <h3 className="mt-5 mb-2 text-sm font-semibold">Partners</h3>
+        {agents.partners.length === 0 ? <p className="text-sm text-muted">None yet.</p> : (
+          <ul className="space-y-1 text-sm">{agents.partners.map((p) => <li key={p.id}><b>{p.company}</b>: {p.boros.join(", ")} · {p.freeLeft} free · {p.credits} credits · {p.delivered} delivered{p.active ? "" : " · inactive"}</li>)}</ul>
+        )}
+      </section>
+      <section className="mt-6 rounded-2xl border border-line bg-card p-6">
         <h2 className="mb-1 font-semibold">Quote requests ({quotes.length})</h2>
         <p className="mb-4 text-sm text-muted">Restaurants asking for a pest control quote (from /quote and postcard links). Each is also emailed to you; pass it to a partner the same day.</p>
         {quotes.length === 0 ? <p className="text-sm text-muted">None yet.</p> : (
           <div className="overflow-auto">
             <table className="w-full text-sm">
-              <thead className="text-left text-xs text-muted uppercase"><tr><th className="py-2 pr-3">When</th><th className="py-2 pr-3">Restaurant</th><th className="py-2 pr-3">Contact</th><th className="py-2 pr-3">Pests</th><th className="py-2">Re-inspection</th></tr></thead>
+              <thead className="text-left text-xs text-muted uppercase"><tr><th className="py-2 pr-3">When</th><th className="py-2 pr-3">Restaurant</th><th className="py-2 pr-3">Contact</th><th className="py-2 pr-3">Pests</th><th className="py-2 pr-3">Re-inspection</th><th className="py-2">Routed</th></tr></thead>
               <tbody className="divide-y divide-line">
                 {quotes.map((q) => (
                   <tr key={q.id}>
@@ -74,7 +91,11 @@ export default async function Admin() {
                     <td className="py-2 pr-3"><div className="font-medium">{q.restaurant}</div><div className="text-xs text-muted">{q.address}</div></td>
                     <td className="py-2 pr-3">{q.contactName}<div className="text-xs text-muted">{formatPhone(q.phone.replace(/\D/g, "").slice(-10)) ?? q.phone}{q.email ? ` · ${q.email}` : ""}</div></td>
                     <td className="py-2 pr-3">{q.pests.join(", ") || "–"}</td>
-                    <td className="py-2">{q.timing}</td>
+                    <td className="py-2 pr-3">{q.timing}</td>
+                    <td className="py-2">
+                      <span className={q.status === "sent" ? "text-emerald-600" : q.status === "new" ? "" : "font-semibold text-signal"}>{q.status}</span>
+                      <div className="text-xs text-muted">{[q.boro, q.partner, q.billing, q.callSid ? "called" : null].filter(Boolean).join(" · ")}</div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
