@@ -1,3 +1,4 @@
+import { promises as dns } from "dns";
 import { z } from "zod";
 import { fetchLeads } from "@/engine/leads";
 import { getVertical } from "@/verticals";
@@ -31,6 +32,16 @@ export type Prospect = z.infer<typeof ProspectInput> & {
 };
 
 const FREEMAIL = new Set(["gmail.com", "yahoo.com", "hotmail.com", "outlook.com", "aol.com", "icloud.com", "msn.com", "live.com", "verizon.net", "optonline.net"]);
+/** False when the email's domain can't receive mail (no MX records), which would bounce. */
+export async function acceptsMail(email: string) {
+  try {
+    return (await dns.resolveMx(email.split("@")[1] ?? "")).length > 0;
+  } catch (e) {
+    const code = (e as { code?: string }).code;
+    return !(code === "ENOTFOUND" || code === "ENODATA" || code === "ESERVFAIL"); // unsure (timeout): don't block
+  }
+}
+
 const domainOf = (email: string) => email.split("@")[1] ?? "";
 const key = (email: string) => `prospect:${email.toLowerCase()}`;
 
@@ -70,7 +81,8 @@ export async function importProspects(rows: unknown[], now = Date.now()) {
     const reason = emails.has(p.email) ? "already a prospect"
       : !FREEMAIL.has(d) && domains.has(d) ? "same company domain already a prospect"
       : companies.has(p.company.toLowerCase()) ? "same company already a prospect"
-      : (await isSuppressed(p.email, suppressed)) ? "suppressed (contacted before or unsubscribed)" : null;
+      : (await isSuppressed(p.email, suppressed)) ? "suppressed (contacted before or unsubscribed)"
+      : !(await acceptsMail(p.email)) ? "email domain can't receive mail (no MX records)" : null;
     if (reason) { skipped.push({ row: p.email, reason }); continue; }
     const prospect: Prospect = { ...p, status: "active", step: 0, nextAt: now, sent: [], createdAt: now };
     await db.set(key(p.email), prospect);
@@ -178,6 +190,11 @@ export async function runOutreach(opts: { max: number; dryRun?: boolean; now?: n
       }
     }
     if (await isSuppressed(p.email)) { if (!opts.dryRun) await setProspectStatus(p.email, "unsubscribed"); continue; }
+    if (p.step === 0 && !(await acceptsMail(p.email))) {
+      summary.bounced.push(p.email);
+      if (!opts.dryRun) await setProspectStatus(p.email, "bounced", "no MX records");
+      continue;
+    }
     const { subject, text } = renderEmail(p, ctx);
     summary.sent.push({ email: p.email, step: p.step });
     left--;

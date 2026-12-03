@@ -85,3 +85,11 @@ describe("postcards", () => {
     expect(isChain("DOSA HUTT")).toBe(false);
   });
 });
+
+describe("mail check", () => {
+  it("rejects domains that can't receive mail", async () => {
+    const { acceptsMail } = await import("./prospects");
+    expect(await acceptsMail("nobody@this-domain-does-not-exist-ratsignal-test.com")).toBe(false);
+    expect(await acceptsMail("someone@gmail.com")).toBe(true);
+  });
+});
