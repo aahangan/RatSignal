@@ -41,7 +41,8 @@ export async function sendPersonal(m: { to: string; subject: string; text: strin
 /** Resend's latest delivery event for an email ("delivered", "bounced", "complained", …). */
 export async function deliveryEvent(id: string) {
   if (!resend) return undefined;
-  const { data } = await resend.emails.get(id).catch(() => ({ data: null }));
+  const { data, error } = await resend.emails.get(id).catch((e: Error) => ({ data: null, error: { message: e.message } }));
+  if (error) return `error: ${error.message}`;
   return (data as { last_event?: string } | null)?.last_event;
 }
 
