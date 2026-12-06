@@ -9,9 +9,12 @@ import { coveredBoros } from "./partners";
 import { postcardLog } from "./postcards";
 import { seal } from "./seal";
 
-// Partner outreach agent: a three-email sequence to pest control companies, offering each borough's
-// restaurant quote requests to one company. It stops on a reply (the inbox agent marks it), an
-// unsubscribe, or a bounce, and never emails anyone on the suppression list.
+// Outreach agent. Two campaigns:
+//   partner  three emails to new pest control companies, offering each borough's restaurant quote
+//            requests to one company; never emails anyone on the suppression list (earlier campaigns).
+//   advice   one email, no follow-ups, to companies from the earlier campaigns, asking what would make
+//            the product worth paying for; skips only people who opted out or bounced.
+// Both stop on a reply (the inbox agent marks it), an unsubscribe, or a bounce.
 
 export const ProspectInput = z.object({
   email: z.email().transform((e) => e.toLowerCase()),
@@ -19,7 +22,9 @@ export const ProspectInput = z.object({
   contact: z.string().trim().max(80).optional().default(""),
   boro: z.enum(BOROS).optional(),
   source: z.string().trim().max(300).optional().default(""),
+  campaign: z.enum(["partner", "advice"]).optional().default("partner"),
 });
+export type Campaign = "partner" | "advice";
 
 export type ProspectStatus = "active" | "replied" | "unsubscribed" | "bounced" | "done";
 export type Prospect = z.infer<typeof ProspectInput> & {
@@ -45,8 +50,12 @@ export async function acceptsMail(email: string) {
 const domainOf = (email: string) => email.split("@")[1] ?? "";
 const key = (email: string) => `prospect:${email.toLowerCase()}`;
 
-/** Days to wait before each email (business days after the previous one). */
-export const WAITS = [0, 3, 5];
+/** Business days to wait before each email of a campaign. */
+export const WAITS: Record<Campaign, number[]> = { partner: [0, 3, 5], advice: [0] };
+const campaignOf = (p: { campaign?: Campaign }) => p.campaign ?? "partner";
+
+/** People who unsubscribed or bounced: no campaign ever emails them. */
+const optedOut = async () => new Set(await db.smembers("optout"));
 
 export async function listProspects(): Promise<Prospect[]> {
   const emails = await db.smembers("prospects");
@@ -68,6 +77,7 @@ export async function isSuppressed(email: string, suppressed?: Set<string>) {
 export async function importProspects(rows: unknown[], now = Date.now()) {
   const existing = await listProspects();
   const suppressed = new Set(await db.smembers("suppress"));
+  const optout = await optedOut();
   const emails = new Set(existing.map((p) => p.email));
   const domains = new Set(existing.map((p) => domainOf(p.email)).filter((d) => !FREEMAIL.has(d)));
   const companies = new Set(existing.map((p) => p.company.toLowerCase()));
@@ -81,7 +91,8 @@ export async function importProspects(rows: unknown[], now = Date.now()) {
     const reason = emails.has(p.email) ? "already a prospect"
       : !FREEMAIL.has(d) && domains.has(d) ? "same company domain already a prospect"
       : companies.has(p.company.toLowerCase()) ? "same company already a prospect"
-      : (await isSuppressed(p.email, suppressed)) ? "suppressed (contacted before or unsubscribed)"
+      : optout.has(p.email) ? "opted out or bounced"
+      : p.campaign === "partner" && (await isSuppressed(p.email, suppressed)) ? "suppressed (contacted before or unsubscribed)"
       : !(await acceptsMail(p.email)) ? "email domain can't receive mail (no MX records)" : null;
     if (reason) { skipped.push({ row: p.email, reason }); continue; }
     const prospect: Prospect = { ...p, status: "active", step: 0, nextAt: now, sent: [], createdAt: now };
@@ -98,7 +109,10 @@ export async function setProspectStatus(email: string, status: ProspectStatus, n
   if (!p) return null;
   const next = { ...p, status, note: note ?? p.note };
   await db.set(key(email), next);
-  if (status === "unsubscribed" || status === "bounced") await suppress([p.email]);
+  if (status === "unsubscribed" || status === "bounced") {
+    await suppress([p.email]);
+    await db.sadd("optout", p.email);
+  }
   return next;
 }
 
@@ -125,7 +139,8 @@ export async function outreachContext(): Promise<Context> {
 const FOOTER = (url: string) => `\n\n--\nRatSignal, 330 De Neve Drive, Los Angeles, CA 90024. Not interested? Unsubscribe: ${url}`;
 const SIGNATURE = "Aahan Gandhi\nUCLA student, RatSignal\ngetratsignal.com";
 
-export function renderEmail(p: Pick<Prospect, "email" | "contact" | "boro" | "step">, ctx: Context) {
+export function renderEmail(p: Pick<Prospect, "email" | "contact" | "boro" | "step"> & { company?: string; campaign?: Campaign }, ctx: Context) {
+  if (campaignOf(p) === "advice") return renderAdvice(p);
   const hi = `Hi ${p.contact?.split(" ")[0] || "there"},`;
   // Offer the prospect's own borough unless a partner already has it; otherwise talk about the city.
   const boro = p.boro && !ctx.taken.includes(p.boro) ? p.boro : null;
@@ -164,6 +179,26 @@ Aahan`,
   return { subject: p.step === 0 ? subject : `Re: ${subject}`, text: bodies[p.step] + FOOTER(unsubscribeUrl(p.email)) };
 }
 
+/** One email to a company from the earlier campaigns: ask for advice, not for the sale. */
+function renderAdvice(p: { email: string; contact?: string; company?: string }) {
+  const hi = p.contact ? `Hi ${p.contact.split(" ")[0]},` : p.company ? `Hi ${p.company} team,` : "Hi there,";
+  const text = `${hi}
+
+I emailed you this fall about RatSignal, restaurant inspection leads for pest control companies. I know I've emailed before, so this is one note with no follow-ups, and it isn't a pitch. Nobody bought it, and I'd like to understand why from people who actually do the work.
+
+Two quick questions, if you have a minute:
+
+1. When a restaurant is cited for pests, how does that job usually reach you, if at all? Or do you stay away from restaurant work?
+
+2. If the owner of a cited restaurant asked for a quote, and we sent that request only to you, would it be worth paying for? If so, roughly how much per request?
+
+Even a one-line answer helps a lot. And if you'd rather talk, I'm happy to call for 10 minutes.
+
+Thanks,
+${SIGNATURE}`;
+  return { subject: "Quick question about restaurant pest jobs", text: text + FOOTER(unsubscribeUrl(p.email)) };
+}
+
 /** Sends the emails that are due, up to `max` per New York day, on business days between 9am and 5pm. */
 export async function runOutreach(opts: { max: number; dryRun?: boolean; now?: number }) {
   const now = opts.now ?? Date.now();
@@ -177,6 +212,7 @@ export async function runOutreach(opts: { max: number; dryRun?: boolean; now?: n
   const due = all.filter((p) => p.status === "active" && p.nextAt <= now).sort((a, b) => a.createdAt - b.createdAt);
   if (!due.length) return { ...summary, note: "No emails due." };
   const ctx = await outreachContext();
+  const optout = await optedOut();
 
   for (const p of due) {
     if (left <= 0) break;
@@ -189,7 +225,8 @@ export async function runOutreach(opts: { max: number; dryRun?: boolean; now?: n
         continue;
       }
     }
-    if (await isSuppressed(p.email)) { if (!opts.dryRun) await setProspectStatus(p.email, "unsubscribed"); continue; }
+    const blocked = optout.has(p.email) || (campaignOf(p) === "partner" && (await isSuppressed(p.email)));
+    if (blocked) { if (!opts.dryRun) await setProspectStatus(p.email, "unsubscribed"); continue; }
     if (p.step === 0 && !(await acceptsMail(p.email))) {
       summary.bounced.push(p.email);
       if (!opts.dryRun) await setProspectStatus(p.email, "bounced", "no MX records");
@@ -202,10 +239,11 @@ export async function runOutreach(opts: { max: number; dryRun?: boolean; now?: n
     try {
       const id = await sendPersonal({ to: p.email, subject, text, unsubscribeUrl: unsubscribeUrl(p.email) });
       const step = p.step + 1;
-      const done = step >= WAITS.length;
+      const waits = WAITS[campaignOf(p)];
+      const done = step >= waits.length;
       await db.set(key(p.email), {
         ...p, step, sent: [...p.sent, { step: p.step, at: now, id }],
-        status: done ? "done" : "active", nextAt: done ? 0 : addBusinessDays(now, WAITS[step]),
+        status: done ? "done" : "active", nextAt: done ? 0 : addBusinessDays(now, waits[step]),
       } satisfies Prospect);
       await db.set(counter, opts.max - left);
     } catch (e) {

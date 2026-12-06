@@ -93,3 +93,16 @@ describe("mail check", () => {
     expect(await acceptsMail("someone@gmail.com")).toBe(true);
   });
 });
+
+describe("advice email", () => {
+  it("asks two questions, promises no follow-ups, and carries an unsubscribe link", () => {
+    const ctx: Context = { counts: {}, cityCount: 0, postcardsLive: false, taken: [] };
+    const e = renderEmail({ email: "a@b.com", contact: "", company: "Ecowise Pest Control", boro: undefined, step: 0, campaign: "advice" }, ctx);
+    expect(e.subject).toBe("Quick question about restaurant pest jobs");
+    expect(e.text).toContain("Hi Ecowise Pest Control team,");
+    expect(e.text).toContain("no follow-ups");
+    expect(e.text).toContain("1. When a restaurant is cited");
+    expect(e.text).toContain("2. If the owner");
+    expect(e.text).toMatch(/Unsubscribe: https?:\/\//);
+  });
+});

@@ -1,3 +1,4 @@
+import { db } from "@/lib/db";
 import { setProspectStatus, suppress } from "@/lib/prospects";
 import { unseal } from "@/lib/seal";
 
@@ -8,6 +9,7 @@ async function unsubscribe(req: Request) {
   const email = unseal<{ e: string }>(token)?.e;
   if (!email) return new Response("This unsubscribe link isn't valid.", { status: 400 });
   await suppress([email]);
+  await db.sadd("optout", email.toLowerCase());
   await setProspectStatus(email, "unsubscribed");
   return new Response(
     `<!doctype html><meta name="viewport" content="width=device-width"><title>Unsubscribed</title>
